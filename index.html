@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>画像キャンバス</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    font-family: 'BIZ UDGothic', 'Hiragino Kaku Gothic ProN', sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #canvas-wrap {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .page {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: none;
+    overflow: hidden;
+  }
+
+  .page.active { display: block; }
+
+  .page-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: #ddeeff;
+    overflow: hidden;
+  }
+
+  .page-bg img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+    display: none;
+  }
+
+  .img-item {
+    position: absolute;
+    cursor: grab;
+    will-change: transform;
+  }
+
+  .img-item:active { cursor: grabbing; }
+
+  .img-item img {
+    display: block;
+    max-width: 300px;
+    max-height: 300px;
+    width: auto;
+    height: auto;
+    pointer-events: none;
+    -webkit-user-drag: none;
+    border: 2px solid transparent;
+  }
+
+  .img-item.selected img {
+    border-color: rgba(60,120,220,0.5);
+    box-shadow: 0 0 0 1px rgba(60,120,220,0.2);
+  }
+
+
+
+  /* 歯車ボタン */
+  #gear-btn {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2000;
+    width: 38px;
+    height: 38px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    opacity: 0.35;
+    transition: opacity 0.2s, transform 0.35s ease;
+  }
+
+  #gear-btn.open {
+    opacity: 0.65;
+    transform: translateX(-50%) rotate(65deg);
+  }
+
+  #gear-btn:hover { opacity: 0.6; }
+
+  /* 設定パネル */
+  #settings-panel {
+    position: fixed;
+    bottom: 64px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1900;
+    background: rgba(255,255,255,0.93);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(0,0,0,0.07);
+    border-radius: 16px;
+    padding: 6px 5px;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 170px;
+    box-shadow: 0 6px 28px rgba(0,0,0,0.1);
+  }
+
+  #settings-panel.open { display: flex; }
+
+  .sp-btn {
+    background: none;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 13px;
+    font-size: 14px;
+    font-family: inherit;
+    color: #222;
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    transition: background 0.12s;
+  }
+
+  .sp-btn:hover { background: rgba(0,0,0,0.05); }
+  .sp-btn:active { background: rgba(0,0,0,0.09); }
+  .sp-btn.danger { color: #c0392b; }
+
+  .sp-divider {
+    height: 1px;
+    background: rgba(0,0,0,0.07);
+    margin: 2px 4px;
+  }
+
+  /* ページナビ */
+  #nav-prev, #nav-next {
+    position: fixed;
+    bottom: 24px;
+    z-index: 1500;
+    background: none;
+    border: none;
+    font-size: 24px;
+    color: rgba(0,0,0,0.16);
+    padding: 14px 14px;
+    cursor: pointer;
+    transition: color 0.15s;
+    line-height: 1;
+  }
+
+  #nav-prev { left: 2px; }
+  #nav-next { right: 2px; }
+  #nav-prev:hover, #nav-next:hover { color: rgba(0,0,0,0.4); }
+
+  #bg-input, #img-input { display: none; }
+
+  /* カーソル：回転モード */
+  body.rotate-mode .img-item.selected { cursor: crosshair; }
+</style>
+</head>
+<body>
+
+<div id="canvas-wrap"></div>
+
+<button id="gear-btn" onclick="toggleSettings()">⚙️</button>
+
+<div id="settings-panel">
+  <button class="sp-btn" onclick="triggerBg()">🌄　背景を設定</button>
+  <button class="sp-btn" onclick="triggerImg()">➕　画像を追加</button>
+  <div class="sp-divider"></div>
+  <button class="sp-btn danger" onclick="deleteSelected()">🗑️　選択を削除</button>
+  <div class="sp-divider"></div>
+  <button class="sp-btn" onclick="addPage()">📄　ページを追加</button>
+</div>
+
+<button id="nav-prev" onclick="goPage(-1)">◁</button>
+<button id="nav-next" onclick="goPage(1)">▷</button>
+
+<input type="file" id="bg-input" accept="image/*">
+<input type="file" id="img-input" accept="image/*" multiple>
+
+<script>
+let pages = [];
+let currentPage = 0;
+let selectedItem = null;
+let zCounter = 10;
+
+const canvasWrap = document.getElementById('canvas-wrap');
+const settingsPanel = document.getElementById('settings-panel');
+const gearBtn = document.getElementById('gear-btn');
+
+// ========================
+// ページ管理
+// ========================
+function createPageDOM() {
+  const page = document.createElement('div');
+  page.className = 'page';
+
+  const bg = document.createElement('div');
+  bg.className = 'page-bg';
+
+  const bgImg = document.createElement('img');
+  bgImg.alt = '背景';
+  bg.appendChild(bgImg);
+  page.appendChild(bg);
+
+  // 背景クリックで選択解除
+  page.addEventListener('mousedown', (e) => {
+    if (e.target === page || e.target === bg || e.target === bgImg) {
+      deselectAll();
+      closeSettings();
+    }
+  });
+
+  canvasWrap.appendChild(page);
+  return page;
+}
+
+function addPage() {
+  const dom = createPageDOM();
+  pages.push({ dom });
+  switchPage(pages.length - 1);
+  closeSettings();
+}
+
+function switchPage(index) {
+  pages.forEach((p, i) => {
+    p.dom.classList.toggle('active', i === index);
+  });
+  currentPage = index;
+  deselectAll();
+}
+
+function goPage(dir) {
+  const next = currentPage + dir;
+  if (next < 0 || next >= pages.length) return;
+  switchPage(next);
+}
+
+addPage(); // 初期ページ
+
+// ========================
+// 設定パネル
+// ========================
+function toggleSettings() {
+  const open = settingsPanel.classList.toggle('open');
+  gearBtn.classList.toggle('open', open);
+}
+
+function closeSettings() {
+  settingsPanel.classList.remove('open');
+  gearBtn.classList.remove('open');
+}
+
+document.addEventListener('mousedown', (e) => {
+  if (!settingsPanel.contains(e.target) && e.target !== gearBtn) {
+    closeSettings();
+  }
+});
+
+// ========================
+// 背景
+// ========================
+function triggerBg() {
+  document.getElementById('bg-input').click();
+  closeSettings();
+}
+
+document.getElementById('bg-input').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const bgImg = pages[currentPage].dom.querySelector('.page-bg img');
+  bgImg.src = URL.createObjectURL(file);
+  bgImg.style.display = 'block';
+  e.target.value = '';
+});
+
+// ========================
+// 画像追加
+// ========================
+function triggerImg() {
+  document.getElementById('img-input').click();
+  closeSettings();
+}
+
+document.getElementById('img-input').addEventListener('change', (e) => {
+  Array.from(e.target.files).forEach((file, i) => {
+    setTimeout(() => addImageItem(file), i * 50);
+  });
+  e.target.value = '';
+});
+
+function addImageItem(file) {
+  const item = document.createElement('div');
+  item.className = 'img-item';
+
+  const img = document.createElement('img');
+  img.src = URL.createObjectURL(file);
+
+  const state = { x: 100, y: 100, scale: 1, rotate: 0 };
+  item._state = state;
+
+  img.onload = () => {
+    const page = pages[currentPage].dom;
+    const cx = page.clientWidth / 2 + (Math.random() - 0.5) * 100;
+    const cy = page.clientHeight / 2 + (Math.random() - 0.5) * 100;
+    state.x = cx - Math.min(img.naturalWidth, 300) / 2;
+    state.y = cy - Math.min(img.naturalHeight, 300) / 2;
+    applyTransform(item, state);
+  };
+
+  item.appendChild(img);
+  pages[currentPage].dom.appendChild(item);
+  attachMouseHandlers(item, state);
+  selectItem(item);
+}
+
+// ========================
+// 変換
+// ========================
+function applyTransform(el, s) {
+  el.style.transform = `translate(${s.x}px, ${s.y}px) rotate(${s.rotate}deg) scale(${s.scale})`;
+}
+
+// ========================
+// 選択・削除
+// ========================
+function selectItem(item) {
+  if (selectedItem && selectedItem !== item) {
+    selectedItem.classList.remove('selected');
+  }
+  selectedItem = item;
+  item.classList.add('selected');
+  item.style.zIndex = ++zCounter;
+}
+
+function deselectAll() {
+  if (selectedItem) {
+    selectedItem.classList.remove('selected');
+    selectedItem = null;
+  }
+}
+
+function deleteSelected() {
+  if (!selectedItem) return;
+  selectedItem.parentNode.removeChild(selectedItem);
+  selectedItem = null;
+  closeSettings();
+}
+
+// ========================
+// マウス操作
+// ========================
+function attachMouseHandlers(el, state) {
+  el.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    selectItem(el);
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startStateX = state.x;
+    const startStateY = state.y;
+    const startRotate = state.rotate;
+
+    // アイテム中心座標（画面上）
+    const rect = el.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+
+    const isRotate = e.shiftKey || e.button === 2;
+
+    // 回転モード：マウスダウン時の角度を基準に
+    const startAngle = isRotate
+      ? Math.atan2(startY - centerY, startX - centerX) * 180 / Math.PI
+      : 0;
+
+    const onMove = (me) => {
+      if (isRotate) {
+        // 中心からの角度差で回転
+        const curAngle = Math.atan2(me.clientY - centerY, me.clientX - centerX) * 180 / Math.PI;
+        state.rotate = startRotate + (curAngle - startAngle);
+      } else {
+        state.x = startStateX + (me.clientX - startX);
+        state.y = startStateY + (me.clientY - startY);
+      }
+      applyTransform(el, state);
+    };
+
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+
+  // 右クリックメニュー抑制
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ホイールで拡大縮小
+  el.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    selectItem(el);
+    const delta = e.deltaY > 0 ? 0.92 : 1.09;
+    state.scale = Math.max(0.05, Math.min(20, state.scale * delta));
+    applyTransform(el, state);
+  }, { passive: false });
+}
+
+// キーボードショートカット
+document.addEventListener('keydown', (e) => {
+  // Delete / Backspace で選択削除
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItem) {
+    // inputにフォーカスがある場合は除外
+    if (document.activeElement.tagName === 'INPUT') return;
+    deleteSelected();
+  }
+
+  // 矢印キーで微調整移動
+  if (selectedItem && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+    const s = selectedItem._state;
+    const step = e.shiftKey ? 10 : 1;
+    if (e.key === 'ArrowLeft')  s.x -= step;
+    if (e.key === 'ArrowRight') s.x += step;
+    if (e.key === 'ArrowUp')    s.y -= step;
+    if (e.key === 'ArrowDown')  s.y += step;
+    applyTransform(selectedItem, s);
+    e.preventDefault();
+  }
+
+  // [ / ] で回転
+  if (selectedItem && (e.key === '[' || e.key === ']')) {
+    const s = selectedItem._state;
+    const step = e.shiftKey ? 15 : 5;
+    s.rotate += e.key === ']' ? step : -step;
+    applyTransform(selectedItem, s);
+    e.preventDefault();
+  }
+});
+</script>
+</body>
+</html>
