@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>画像キャンバス</title>
+<title>画像・テキストキャンバス(PC用)</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -51,13 +51,15 @@
     display: none;
   }
 
-  .img-item {
+  /* 画像とテキストの共通スタイル */
+  .img-item, .text-item {
     position: absolute;
     cursor: grab;
     will-change: transform;
+    border: 2px solid transparent;
   }
 
-  .img-item:active { cursor: grabbing; }
+  .img-item:active, .text-item:active { cursor: grabbing; }
 
   .img-item img {
     display: block;
@@ -67,15 +69,28 @@
     height: auto;
     pointer-events: none;
     -webkit-user-drag: none;
-    border: 2px solid transparent;
   }
 
-  .img-item.selected img {
+  /* テキスト特有のスタイル */
+  .text-item {
+    padding: 8px;
+    font-size: 32px;
+    white-space: pre-wrap; /* 改行を反映 */
+    min-width: 1em;
+    min-height: 1em;
+  }
+
+  /* 選択時のハイライト（画像のみ） */
+  .img-item.selected {
     border-color: rgba(60,120,220,0.5);
     box-shadow: 0 0 0 1px rgba(60,120,220,0.2);
+    border-radius: 4px;
   }
 
-
+  /* テキストは選択時の枠線をなくす */
+  .text-item.selected {
+    border: 2px solid transparent;
+  }
 
   /* 歯車ボタン */
   #gear-btn {
@@ -121,6 +136,8 @@
     flex-direction: column;
     gap: 2px;
     min-width: 170px;
+    max-height: 70vh; /* 画面に収まらない場合に備える */
+    overflow-y: auto; /* スクロール可能にする */
     box-shadow: 0 6px 28px rgba(0,0,0,0.1);
   }
 
@@ -150,6 +167,86 @@
     margin: 2px 4px;
   }
 
+  /* テキスト追加モーダル */
+  #text-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.4);
+    z-index: 3000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #text-modal-overlay.open { display: flex; }
+
+  #text-modal {
+    background: #fff;
+    padding: 20px;
+    border-radius: 16px;
+    width: 90%;
+    max-width: 400px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+  }
+
+  #text-input {
+    width: 100%;
+    height: 100px;
+    padding: 10px;
+    font-size: 16px;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    resize: vertical;
+    font-family: inherit;
+  }
+
+  .tm-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+  }
+
+  .tm-row select, .tm-row input[type="color"] {
+    padding: 4px;
+    border-radius: 4px;
+    border: 1px solid #ccc;
+    cursor: pointer;
+  }
+
+  .tm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 5px;
+  }
+
+  .tm-btn {
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    background: #eee;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: bold;
+    transition: background 0.1s;
+  }
+
+  .tm-btn:hover { background: #e0e0e0; }
+  .tm-btn:active { background: #d0d0d0; }
+
+  .tm-btn-primary {
+    background: #3c78dc;
+    color: #fff;
+  }
+  
+  .tm-btn-primary:hover { background: #3264b8; }
+  .tm-btn-primary:active { background: #2b56a0; }
+
+
   /* ページナビ */
   #nav-prev, #nav-next {
     position: fixed;
@@ -172,7 +269,8 @@
   #bg-input, #img-input { display: none; }
 
   /* カーソル：回転モード */
-  body.rotate-mode .img-item.selected { cursor: crosshair; }
+  body.rotate-mode .img-item.selected,
+  body.rotate-mode .text-item.selected { cursor: crosshair; }
 </style>
 </head>
 <body>
@@ -183,11 +281,68 @@
 
 <div id="settings-panel">
   <button class="sp-btn" onclick="triggerBg()">🌄　背景を設定</button>
-  <button class="sp-btn" onclick="triggerImg()">➕　画像を追加</button>
+  <button class="sp-btn danger" onclick="removeBg()">🚫　背景を削除</button>
   <div class="sp-divider"></div>
+  <button class="sp-btn" onclick="triggerImg()">➕　画像を追加</button>
+  <button class="sp-btn" onclick="openTextModal()">🔤　テキストを追加</button>
   <button class="sp-btn danger" onclick="deleteSelected()">🗑️　選択を削除</button>
   <div class="sp-divider"></div>
   <button class="sp-btn" onclick="addPage()">📄　ページを追加</button>
+  <button class="sp-btn danger" onclick="deletePage()">🗑️　ページを削除</button>
+</div>
+
+<!-- テキスト追加用モーダル -->
+<div id="text-modal-overlay">
+  <div id="text-modal">
+    <textarea id="text-input" placeholder="テキストを入力"></textarea>
+    <div class="tm-row">
+      <label>色: <input type="color" id="text-color" value="#000000"></label>
+    </div>
+    <div class="tm-row">
+      <label>フォント:
+        <select id="text-font">
+          <optgroup label="UDフォント（読みやすい）">
+            <option value="'BIZ UDGothic', sans-serif">BIZ UDゴシック (Win/Mac)</option>
+            <option value="'BIZ UDMincho', serif">BIZ UD明朝 (Win/Mac)</option>
+            <option value="'UD Digi Kyokasho N-R', 'UD デジタル 教科書体 N-R', sans-serif">UDデジタル教科書体 (Win)</option>
+          </optgroup>
+          <optgroup label="標準・汎用">
+            <option value="sans-serif">ゴシック体（標準）</option>
+            <option value="serif">明朝体（標準）</option>
+            <option value="monospace">等幅フォント</option>
+            <option value="cursive">手書き風・筆記体</option>
+            <option value="fantasy">装飾フォント</option>
+          </optgroup>
+          <optgroup label="日本語（Windows/Mac共通）">
+            <option value="'Yu Gothic', '游ゴシック', sans-serif">游ゴシック</option>
+            <option value="'Yu Mincho', '游明朝', serif">游明朝</option>
+          </optgroup>
+          <optgroup label="日本語（Mac/iOS系）">
+            <option value="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif">ヒラギノ角ゴ</option>
+            <option value="'Hiragino Mincho ProN', serif">ヒラギノ明朝</option>
+            <option value="'Hiragino Maru Gothic ProN', sans-serif">ヒラギノ丸ゴ</option>
+            <option value="'Klee', 'Klee One', cursive">クレー（手書き風）</option>
+          </optgroup>
+          <optgroup label="日本語（Windows系）">
+            <option value="'Meiryo', 'メイリオ', sans-serif">メイリオ</option>
+            <option value="'MS PGothic', 'ＭＳ Ｐゴシック', sans-serif">ＭＳ Ｐゴシック</option>
+            <option value="'MS PMincho', 'ＭＳ Ｐ明朝', serif">ＭＳ Ｐ明朝</option>
+          </optgroup>
+          <optgroup label="欧文">
+            <option value="Arial, sans-serif">Arial</option>
+            <option value="'Helvetica Neue', Helvetica, sans-serif">Helvetica</option>
+            <option value="'Times New Roman', Times, serif">Times New Roman</option>
+            <option value="'Comic Sans MS', cursive">Comic Sans MS</option>
+            <option value="Impact, fantasy">Impact</option>
+          </optgroup>
+        </select>
+      </label>
+    </div>
+    <div class="tm-actions">
+      <button class="tm-btn" onclick="closeTextModal()">キャンセル</button>
+      <button class="tm-btn tm-btn-primary" onclick="addTextItem()">追加</button>
+    </div>
+  </div>
 </div>
 
 <button id="nav-prev" onclick="goPage(-1)">◁</button>
@@ -254,6 +409,36 @@ function goPage(dir) {
   switchPage(next);
 }
 
+function deletePage() {
+  if (pages.length === 1) {
+    // 最後の1ページの場合は白紙にリセット
+    const page = pages[0].dom;
+    const bgImg = page.querySelector('.page-bg img');
+    bgImg.src = '';
+    bgImg.style.display = 'none';
+    const items = page.querySelectorAll('.img-item, .text-item');
+    items.forEach(item => item.parentNode.removeChild(item));
+    selectedItem = null;
+    closeSettings();
+    return;
+  }
+
+  // 現在のページをDOMから削除
+  const pageToRemove = pages[currentPage];
+  pageToRemove.dom.parentNode.removeChild(pageToRemove.dom);
+  
+  // 配列から削除
+  pages.splice(currentPage, 1);
+  
+  // ページインデックス調整
+  if (currentPage >= pages.length) {
+    currentPage = pages.length - 1;
+  }
+  
+  switchPage(currentPage);
+  closeSettings();
+}
+
 addPage(); // 初期ページ
 
 // ========================
@@ -269,7 +454,11 @@ function closeSettings() {
   gearBtn.classList.remove('open');
 }
 
+// モーダル表示中はパネル外クリックで閉じないようにする
 document.addEventListener('mousedown', (e) => {
+  const modalOverlay = document.getElementById('text-modal-overlay');
+  if (modalOverlay.classList.contains('open')) return;
+
   if (!settingsPanel.contains(e.target) && e.target !== gearBtn) {
     closeSettings();
   }
@@ -291,6 +480,13 @@ document.getElementById('bg-input').addEventListener('change', (e) => {
   bgImg.style.display = 'block';
   e.target.value = '';
 });
+
+function removeBg() {
+  const bgImg = pages[currentPage].dom.querySelector('.page-bg img');
+  bgImg.src = '';
+  bgImg.style.display = 'none';
+  closeSettings();
+}
 
 // ========================
 // 画像追加
@@ -333,6 +529,57 @@ function addImageItem(file) {
 }
 
 // ========================
+// テキスト追加
+// ========================
+function openTextModal() {
+  document.getElementById('text-modal-overlay').classList.add('open');
+  document.getElementById('text-input').value = '';
+  // PC版なので表示時にフォーカスを当てる
+  setTimeout(() => document.getElementById('text-input').focus(), 50);
+  closeSettings();
+}
+
+function closeTextModal() {
+  document.getElementById('text-modal-overlay').classList.remove('open');
+}
+
+function addTextItem() {
+  const textInput = document.getElementById('text-input').value;
+  if (!textInput.trim()) {
+    closeTextModal();
+    return;
+  }
+  
+  const color = document.getElementById('text-color').value;
+  const font = document.getElementById('text-font').value;
+
+  const item = document.createElement('div');
+  item.className = 'text-item';
+  item.textContent = textInput;
+  item.style.color = color;
+  item.style.fontFamily = font;
+
+  const state = { x: 0, y: 0, scale: 1, rotate: 0 };
+  item._state = state;
+
+  const page = pages[currentPage].dom;
+  page.appendChild(item);
+
+  // 要素がDOMに追加された直後にサイズを測り配置
+  requestAnimationFrame(() => {
+    const cx = page.clientWidth / 2;
+    const cy = page.clientHeight / 2;
+    state.x = cx - (item.offsetWidth / 2) + (Math.random() - 0.5) * 40;
+    state.y = cy - (item.offsetHeight / 2) + (Math.random() - 0.5) * 40;
+    applyTransform(item, state);
+  });
+
+  attachMouseHandlers(item, state);
+  selectItem(item);
+  closeTextModal();
+}
+
+// ========================
 // 変換
 // ========================
 function applyTransform(el, s) {
@@ -366,7 +613,7 @@ function deleteSelected() {
 }
 
 // ========================
-// マウス操作
+// マウス操作 (画像・テキスト共通)
 // ========================
 function attachMouseHandlers(el, state) {
   el.addEventListener('mousedown', (e) => {
@@ -431,8 +678,9 @@ function attachMouseHandlers(el, state) {
 document.addEventListener('keydown', (e) => {
   // Delete / Backspace で選択削除
   if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItem) {
-    // inputにフォーカスがある場合は除外
-    if (document.activeElement.tagName === 'INPUT') return;
+    // input や textarea にフォーカスがある場合は削除を発動させない
+    const activeTag = document.activeElement.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
     deleteSelected();
   }
 
